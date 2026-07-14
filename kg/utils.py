@@ -7,6 +7,7 @@ from lib2to3.refactor import RefactoringTool, get_fixers_from_package
 from pathlib import Path
 import sys
 sys.path.append(str(Path(__file__).resolve().parent.parent))
+from kg.js_ts_utils import EXCLUDED_DIRS, JS_TS_EXTENSIONS, parse_js_ts_file
 
 try:
     from settings import settings
@@ -274,59 +275,59 @@ def parse_python_file(
 
 
 def create_structure(directory_path: str) -> Dict:
-    """
-    创建代码结构，不再写入 kg.json，直接返回数据结构
-    """
     global project_root, project_root_name
     project_root = os.path.abspath(directory_path)
     project_root_name = os.path.basename(project_root)
 
     structure: Dict = {}
-    total_py = sum(
+    source_extensions = {".py", *JS_TS_EXTENSIONS}
+    total_files = sum(
         1 for root, _, files in os.walk(project_root)
-        for fn in files if fn.endswith(".py")
+        for fn in files if Path(fn).suffix.lower() in source_extensions
     )
-    pbar = tqdm(total=total_py, desc="Parsing .py files")
+    pbar = tqdm(total=total_files, desc="Parsing source files")
 
-    for root, _, files in os.walk(project_root):
+    for root, dirs, files in os.walk(project_root):
+        dirs[:] = [d for d in dirs if d not in EXCLUDED_DIRS]
         rel = os.path.relpath(root, project_root)
-        parts = [project_root_name] + (rel.split(os.sep) if rel!="." else [])
+        parts = [project_root_name] + (rel.split(os.sep) if rel != "." else [])
         curr = structure
         for p in parts:
             curr = curr.setdefault(p, {})
 
         for fn in files:
             full = os.path.join(root, fn)
-            if fn.endswith(".py"):
-                abs_py = Path(full).resolve()
-
-                # 如果 PREFIX 未设置，使用项目根目录作为前缀
+            suffix = Path(fn).suffix.lower()
+            if suffix in source_extensions:
+                abs_src = Path(full).resolve()
                 if PREFIX is not None:
                     try:
-                        rel_path = abs_py.relative_to(PREFIX.resolve())
+                        rel_path = abs_src.relative_to(PREFIX.resolve())
                     except ValueError:
-                        rel_path = abs_py
+                        rel_path = abs_src
                 else:
-                    # 使用相对于项目根的路径
                     try:
-                        rel_path = abs_py.relative_to(Path(project_root).resolve())
+                        rel_path = abs_src.relative_to(Path(project_root).resolve())
                     except ValueError:
-                        rel_path = Path(abs_py.name)
+                        rel_path = Path(abs_src.name)
 
-                rel_no_ext = rel_path.with_suffix('')
+                rel_no_ext = rel_path.with_suffix("")
                 mod_pref = ".".join(rel_no_ext.as_posix().lstrip(os.sep).split(os.sep))
 
-                cls, funcs, consts, lines = parse_python_file(full, mod_pref)
+                if suffix == ".py":
+                    cls, funcs, consts, lines = parse_python_file(full, mod_pref)
+                else:
+                    cls, funcs, consts, lines = parse_js_ts_file(full, mod_pref)
                 curr[fn] = {"classes": cls, "functions": funcs, "variables": consts, "text": lines}
                 pbar.update(1)
             else:
                 curr[fn] = None
     pbar.close()
     return structure
-
 if __name__ == "__main__":
     root_dir = "D:\\pyKG\\Test_0404"  # 改成你的项目根目录
     struct = create_structure(root_dir)
     with open(os.path.join(os.getcwd(), 'kg.json'), 'w', encoding='utf-8') as f:
         json.dump(struct, f, indent=4, ensure_ascii=False)
     print(f"🚀 Successfully constructed the dict for repo directory {root_dir}")
+

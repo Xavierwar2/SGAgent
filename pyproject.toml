@@ -15,7 +15,10 @@ dependencies = [
     "pyarrow>=21.0.0",
     "pydantic-settings>=2.11.0",
     "pygments>=2.19.2",
+    "tree-sitter-javascript>=0.23.1",
+    "tree-sitter-language-pack>=0.9.1",
     "tree-sitter-languages>=1.10.2",
+    "tree-sitter-typescript>=0.23.2",
     "typer>=0.19.2",
 ]
 

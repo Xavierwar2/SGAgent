@@ -15,12 +15,14 @@ from tree_sitter import Language, Parser
 from tree_sitter_language_pack import get_language as get_ts_language
 from grep_ast import filename_to_lang
 from kg.utils import create_structure
+from kg.js_ts_utils import EXCLUDED_DIRS, JS_TS_EXTENSIONS, get_js_ts_language
 
 # Suppress tree-sitter future warnings
 warnings.simplefilter("ignore", category=FutureWarning)
 
 # Tag tuple for storing code tags
 Tag = namedtuple("Tag", "rel_fname fname line name kind category info")
+SOURCE_EXTENSIONS = {".py", *JS_TS_EXTENSIONS}
 
 class CodeGraph:
     def __init__(self, root=None, structure=None):
@@ -100,11 +102,14 @@ class CodeGraph:
         # Parse with tree-sitter (with error handling for compatibility issues)
         try:
             lang = filename_to_lang(fname)
+            suffix = Path(fname).suffix.lower()
+            if not lang and suffix in JS_TS_EXTENSIONS:
+                lang = "tsx" if suffix == ".tsx" else "typescript" if suffix == ".ts" else "javascript"
             if not lang:
                 return
 
             # Get language and create parser
-            ts_lang = get_ts_language(lang)
+            ts_lang = get_js_ts_language(lang) if suffix in JS_TS_EXTENSIONS else get_ts_language(lang)
             parser = Parser(ts_lang)
             tree = parser.parse(code.encode('utf-8'))
         except (TypeError, Exception) as e:
@@ -113,31 +118,42 @@ class CodeGraph:
             print(f"Warning: tree-sitter parsing failed for {fname}: {e}")
             return
 
-        # AST fallback for source info
-        try:
-            tree_ast = ast.parse(code)
-        except Exception:
-            tree_ast = None
-
-        # Filter standard library functions
-        try:
-            std_funcs, std_libs = self.std_proj_funcs(code, fname)
-        except Exception:
+        # Filter standard library functions for Python. Non-Python parsing should not execute imports.
+        if Path(fname).suffix.lower() == ".py":
+            try:
+                std_funcs, std_libs = self.std_proj_funcs(code, fname)
+            except Exception:
+                std_funcs, std_libs = [], []
+        else:
             std_funcs, std_libs = [], []
 
         # Capture definitions and references
         try:
-            query = ts_lang.query("""
-                (class_definition name: (identifier) @name.definition.class)
-                (function_definition name: (identifier) @name.definition.function)
-                (call function: [(identifier) @name.reference.call
-                                  (attribute attribute: (identifier) @name.reference.call)])
-            """)
+            suffix = Path(fname).suffix.lower()
+            if suffix in JS_TS_EXTENSIONS:
+                query_text = """
+                    (class_declaration name: [(type_identifier) (identifier)] @name.definition.class)
+                    (function_declaration name: (identifier) @name.definition.function)
+                    (method_definition name: [(property_identifier) (identifier)] @name.definition.function)
+                    (variable_declarator name: (identifier) @name.definition.function
+                        value: [(arrow_function) (function)])
+                    (call_expression function: [(identifier) @name.reference.call
+                                                (member_expression property: (property_identifier) @name.reference.call)])
+                    (new_expression constructor: [(identifier) @name.reference.class
+                                                  (member_expression property: (property_identifier) @name.reference.class)])
+                """
+            else:
+                query_text = """
+                    (class_definition name: (identifier) @name.definition.class)
+                    (function_definition name: (identifier) @name.definition.function)
+                    (call function: [(identifier) @name.reference.call
+                                      (attribute attribute: (identifier) @name.reference.call)])
+                """
+            query = ts_lang.query(query_text)
             captures = query.captures(tree.root_node)
         except Exception as e:
             print(f"Warning: query failed for {fname}: {e}")
             return
-
         saw = set()
         # captures is a dict: {capture_name: [nodes]}
         for capture_name, nodes in captures.items():
@@ -172,23 +188,21 @@ class CodeGraph:
     def find_src_files(self, directory):
         files = []
         for entry in os.scandir(directory):
-            if entry.is_file() and entry.name.endswith('.py'):
+            if entry.is_file() and Path(entry.name).suffix.lower() in SOURCE_EXTENSIONS:
                 files.append(entry.path)
-            elif entry.is_dir():
+            elif entry.is_dir() and entry.name not in EXCLUDED_DIRS:
                 files.extend(self.find_src_files(entry.path))
         return files
 
     def find_files(self, paths):
-        py_files = []
+        source_files = []
         for path in paths:
-            # 确保 path 是字符串
             path_str = str(path)
             if os.path.isdir(path_str):
-                py_files.extend(self.find_src_files(path_str))
-            elif path_str.endswith('.py'):
-                py_files.append(path_str)
-        return py_files
-
+                source_files.extend(self.find_src_files(path_str))
+            elif Path(path_str).suffix.lower() in SOURCE_EXTENSIONS:
+                source_files.append(path_str)
+        return source_files
 
 def run(dir_name: str, structure=None):
     """
@@ -202,14 +216,14 @@ def run(dir_name: str, structure=None):
         tuple: (structure, all_tags) - 结构数据和标签列表
     """
     cg = CodeGraph(root=dir_name, structure=structure)
-    py_files = cg.find_files([dir_name])
+    source_files = cg.find_files([dir_name])
 
     def collect_tags(fname):
         rel = cg.get_rel_fname(fname)
         return cg.get_tags(fname, rel)
 
     all_tags = []
-    for f in tqdm(py_files, desc="Processing files one by one"):
+    for f in tqdm(source_files, desc="Processing files one by one"):
         try:
             tags = collect_tags(f)
             all_tags.extend(tags)
@@ -222,3 +236,5 @@ def run(dir_name: str, structure=None):
 if __name__ == '__main__':
     import sys
     run(sys.argv[1])
+
+

@@ -119,7 +119,7 @@ class CKGRetriever:
             current_path = []
 
         for key, value in structure.items():
-            if key.endswith(".py") and isinstance(value, dict):
+            if isinstance(value, dict) and any(k in value for k in ("classes", "functions", "variables")):
                 # 处理 Python 文件
                 for class_data in value.get("classes", []):
                     self._index_class(class_data)
@@ -536,3 +536,4 @@ class CKGRetriever:
         # 排序
         results.sort(key=lambda m: (m["absolute_path"], m["start_line"]))
         return [_convert_to_method(m) for m in results]
+

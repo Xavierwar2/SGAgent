@@ -51,6 +51,14 @@ class Locations(BaseModel):
 
 
 parser = PydanticOutputParser(pydantic_object=Locations)
+FENCED_CODE_RE = re.compile(
+    r"```[^\S\r\n]*(?:python|py|typescript|ts|javascript|js|code)?[^\S\r\n]*(?:\r?\n)?(.*?)```",
+    re.DOTALL | re.IGNORECASE,
+)
+
+
+def extract_code_blocks(content: str) -> list[str]:
+    return [block.strip("\n") for block in FENCED_CODE_RE.findall(content)]
 
 
 def create_agent(
@@ -461,16 +469,16 @@ def agent_node(state: AgentState, agent, name, model_type):
                 "\n".join(location_contents)
                 + "You must pay close attention to **indentation** — especially the relative indentation level between the patch and its parent scope (for example, the containing class or function).\n"
                 "⚠️ **Observe the leading whitespace of the content above** and indent your patch to match its context; do not always produce flush-left code.\n"
-                "⚠️ **Do not combine fixes for different locations into one block** — every location's fix should be in a **separate** ```python```code block.\n\n"
+                "⚠️ **Do not combine fixes for different locations into one block** — every location's fix should be in a **separate** fenced code block.\n\n"
                 f"Here are the suggestions from the Suggester:\n{state['suggestion']}\n\n"
                 "You may search or reference other code if necessary.\n\n"
                 "**When you're ready, start your reply with '#PROPOSE PATCH' and then include all  code blocks.**"
                 """
 #PROPOSE PATCH
-```python
+```code
 <patch_1>
 ```
-```python
+```code
 <patch_2>
 ```
 ...
@@ -488,11 +496,12 @@ def agent_node(state: AgentState, agent, name, model_type):
             labels = []
             zero_patches = {}
             variant_patches = {}
+            processed_raw_patches = []
 
-            raw_blocks = re.findall(r"```python(.*?)```", result.content, re.DOTALL)
+            raw_blocks = extract_code_blocks(result.content)
             n_pre = min(len(raw_blocks), len(state["locations"]))
 
-            repo_root = Path(TEST_BED) / PROJECT_NAME
+            repo_root = Path(settings.REPO_PATH) if settings.REPO_PATH else Path(TEST_BED) / PROJECT_NAME
 
             for idx, loc in enumerate(state["locations"]):
                 pre_patch = raw_blocks[idx] if idx < n_pre else None
@@ -504,6 +513,7 @@ def agent_node(state: AgentState, agent, name, model_type):
                 pre_patch = process_patch(
                     str(pre_patch), loc["file_path"], loc["start_line"]
                 )
+                processed_raw_patches.append(pre_patch)
 
                 # Read the full file to extract imports and context
                 with open(loc["file_path"], "r", encoding="utf-8") as file:
@@ -548,10 +558,10 @@ def agent_node(state: AgentState, agent, name, model_type):
                             f"{context_content}\n\n"
                             f"Suggestions from analysis:\n{state['suggestion']}\n\n"
                             "Instructions:\n"
-                            "- Please propose a complete, corrected Python code snippet to fix this location\n"
+                            "- Please propose a complete, corrected code snippet to fix this location in the project's language\n"
                             "- Pay attention to indentation and match the surrounding context\n"
                             "- Do NOT add duplicate imports that already exist above\n"
-                            "- Wrap your code in a ```python ``` block\n"
+                            "- Wrap your code in a fenced code block\n"
                             "- Output only the corrected code without additional explanations"
                         )
                     )
@@ -596,9 +606,7 @@ def agent_node(state: AgentState, agent, name, model_type):
                 except Exception as e:
                     print(f"Failed to record API call stats: {e}")
 
-                code0 = re.search(r"```python(.*?)```", resp0.content, re.DOTALL).group(
-                    1
-                )
+                code0 = extract_code_blocks(resp0.content)[0]
                 zero_patches[label] = code0
 
                 variants = []
@@ -643,23 +651,21 @@ def agent_node(state: AgentState, agent, name, model_type):
                     print(resp.content)
                     print("==================")
 
-                    variant = re.search(
-                        r"```python(.*?)```", resp.content, re.DOTALL
-                    ).group(1)
+                    variant = extract_code_blocks(resp.content)[0]
                     variants.append(variant)
                 variant_patches[label] = variants
 
             original_contents = {}
             for loc in state["locations"]:
                 path = loc["file_path"]
-                with open(path, "r", encoding="utf-8") as f:
+                with open(path, "r", encoding="utf-8", newline="") as f:
                     original_contents[path] = f.read()
 
             def apply_and_diff(patches_dict):
                 original_contents = {}
                 for loc in state["locations"]:
                     path = loc["file_path"]
-                    with open(path, "r", encoding="utf-8") as f:
+                    with open(path, "r", encoding="utf-8", newline="") as f:
                         original_contents[path] = f.read()
                 labels = []
 
@@ -694,20 +700,26 @@ def agent_node(state: AgentState, agent, name, model_type):
                         )
                         orig = patched
 
-                    with open(path, "w", encoding="utf-8") as f:
+                    with open(path, "w", encoding="utf-8", newline="") as f:
                         f.writelines(orig)
 
-                diff = subprocess.check_output(
-                    ["git", "-C", str(repo_root), "diff"], stderr=subprocess.STDOUT
-                ).decode("utf-8", errors="ignore")
+                result = subprocess.run(
+                    ["git", "-C", str(repo_root), "diff"],
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="ignore",
+                    check=False,
+                )
+                diff = result.stdout
 
                 for path, content in original_contents.items():
-                    with open(path, "w", encoding="utf-8") as f:
+                    with open(path, "w", encoding="utf-8", newline="") as f:
                         f.write(content)
                 return diff
 
             pre_patches = {
-                labels[i]: raw_blocks[i] if i < n_pre else ""
+                labels[i]: processed_raw_patches[i] if i < len(processed_raw_patches) else ""
                 for i in range(len(labels))
             }
             diffs_by_variant = {
@@ -746,7 +758,7 @@ def agent_node(state: AgentState, agent, name, model_type):
             and result.content.strip()
             and "#TOOL_CALL" not in result.content
         ):
-            # Prompt user to include the PROPOSE PATCH marker and Python code block
+            # Prompt the model to include the PROPOSE PATCH marker and code blocks.
             for i, loc in enumerate(state["locations"]):
                 with open(loc["file_path"], "r") as file:
                     lines = file.readlines()
@@ -764,12 +776,12 @@ def agent_node(state: AgentState, agent, name, model_type):
                     content=(
                         "⚠️ Please begin your response with **#PROPOSE PATCH**, \n"
                         """
-                - Output exactly one code block wrapped in triple backticks with the language tag python (i.e., ```python ... ```).
+                - Output exactly one code block wrapped in triple backticks.
                 - The number of code blocks you output must exactly match the number of provided locations, and must appear in the same order.
                 - Each code block will overwrite the corresponding location in the original file.
                 - Therefore, if you believe a specific location does not need to be changed, you must still output the original, unmodified code for that location.
 
-                Do not skip any location. Do not combine multiple locations in one block. Always output one python code block per location.
+                Do not skip any location. Do not combine multiple locations in one block. Always output one fenced code block per location.
                 """
                     )
                 )

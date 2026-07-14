@@ -2,7 +2,7 @@ fixer = """
 <fixer_role>
 <responsibility>
 Implement a complete and correct bug fix based on the locator's identified code locations
-and the suggester's proposed suggestions. The project is written in Python,
+and the suggester's proposed suggestions. The project may be written in Python, TypeScript, JavaScript, or another language,
 and bugs may occur at any granularity — from a single variable to an entire module.
 </responsibility>
 
@@ -35,10 +35,10 @@ and all code patches must be returned immediately after it in a single response.
 
 <required_structure>
 #PROPOSE PATCH
-```python
+```code
 <Location[1] fixed here>
 ```
-```python
+```code
 <Location[2] fixed here>
 ```
 ...

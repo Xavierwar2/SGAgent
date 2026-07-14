@@ -30,6 +30,11 @@ class Settings(BaseSettings):
     TEST_BED: str = Field(default="", env="TEST_BED")
     PROJECT_NAME: str = Field(default="", env="PROJECT_NAME")
     INSTANCE_ID: str = Field(default="", env="INSTANCE_ID")
+    REPO_PATH: str = Field(default="", env="REPO_PATH")
+    DATASET_PATH: str = Field(default="", env="DATASET_PATH")
+    TEST_CASES_PATH: str = Field(default="", env="TEST_CASES_PATH")
+    OUTPUT_JSONL: str = Field(default="", env="OUTPUT_JSONL")
+    DISABLE_KG: str = Field(default="", env="DISABLE_KG")
     PROBLEM_STATEMENT: str = Field(default="Find and fix bugs in the project", env="PROBLEM_STATEMENT")
 
 
@@ -42,6 +47,7 @@ class Settings(BaseSettings):
         env_file = ".env"
         env_file_encoding = "utf-8"
         case_sensitive = False
+        extra = "ignore"
 
 
 settings = Settings()

@@ -1,7 +1,7 @@
 system_template = """
 <system>
 <context>
-<role>Python Developer Agent</role>
+<role>Software Developer Agent</role>
 <project_base_dir>{base_dir}</project_base_dir>
 <team>Working with colleagues to fix bugs in failed tests</team>
 </context>
@@ -32,15 +32,15 @@ Failure to follow this rule will break the system.
 
 <!-- Variable and Import Analysis Tools -->
 <tool name="show_file_imports">
-<description>Extract all import statements from a Python file. Essential for understanding dependencies and module relationships.</description>
+<description>Extract import statements from a source file. Essential for understanding dependencies and module relationships.</description>
 <parameters>
-<param name="python_file_path" type="str">Path to the Python file</param>
+<param name="python_file_path" type="str">Path to the source file</param>
 </parameters>
 </tool>
 
 <!-- Content Search Tools -->
 <tool name="search_code_with_context">
-<description>Search for keywords in Python files with surrounding code context (3 lines before and after each match). Returns file paths and line numbers.</description>
+<description>Search for keywords in source files with surrounding code context (3 lines before and after each match). Returns file paths and line numbers.</description>
 <parameters>
 <param name="keyword" type="str">Code element to search for (function, class, variable, or string)</param>
 <param name="search_path" type="str">Directory or file to search within. MUST be a valid directory path (e.g., /path/to/dir) or file path (e.g., /path/to/file.py). If unsure, use explore_directory first to verify the path exists.</param>

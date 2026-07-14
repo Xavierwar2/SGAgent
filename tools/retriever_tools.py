@@ -14,6 +14,29 @@ from langchain_core.messages import HumanMessage
 
 # Global retriever instance (will be initialized when first used)
 _retriever: Optional[CKGRetriever] = None
+SOURCE_EXTENSIONS = {
+    ".py",
+    ".js",
+    ".jsx",
+    ".ts",
+    ".tsx",
+    ".mjs",
+    ".cjs",
+    ".json",
+    ".css",
+    ".scss",
+    ".html",
+}
+EXCLUDED_DIRS = {
+    ".git",
+    "node_modules",
+    "dist",
+    "build",
+    "coverage",
+    ".next",
+    ".turbo",
+    ".cache",
+}
 
 
 def get_retriever() -> CKGRetriever:
@@ -23,13 +46,10 @@ def get_retriever() -> CKGRetriever:
         # 构建内存版知识图谱
         from kg.main import build_knowledge_graph
 
-        dir_name = Path(settings.TEST_BED) / settings.PROJECT_NAME
+        dir_name = Path(settings.REPO_PATH) if settings.REPO_PATH else Path(settings.TEST_BED) / settings.PROJECT_NAME
         print(f"Building knowledge graph for {dir_name}...")
         _retriever = build_knowledge_graph(dir_name)
     return _retriever
-
-
-graph_retriever = get_retriever()
 
 
 def truncate_output(text: str, max_chars: int = 5000) -> str:
@@ -56,7 +76,7 @@ def extract_complete_method(file, full_qualified_name):
     :return: A Dict containing method implementation and relationship analysis.
     """
     # Get method implementation
-    res = graph_retriever.search_method_accurately(file, full_qualified_name)
+    res = get_retriever().search_method_accurately(file, full_qualified_name)
     if res is None:
         return "Method not found! Please check your parameters and try again."
 
@@ -76,7 +96,7 @@ def extract_complete_method(file, full_qualified_name):
 
         # Automatically get relationships for this method
         try:
-            relationships = graph_retriever.get_relevant_entities(
+            relationships = get_retriever().get_relevant_entities(
                 file, full_qualified_name
             )
             if relationships:
@@ -105,7 +125,7 @@ def find_methods_by_name(name: str):
     :return: A List containing method info with relationship analysis.
     """
 
-    res = graph_retriever.search_method_fuzzy(name)
+    res = get_retriever().search_method_fuzzy(name)
     if res is None:
         return "Method not found! Please check your parameters and try again."
 
@@ -127,7 +147,7 @@ def find_methods_by_name(name: str):
 
         # Automatically get simplified relationships for each method
         try:
-            relationships = graph_retriever.get_relevant_entities(
+            relationships = get_retriever().get_relevant_entities(
                 method.absolute_path, method.full_qualified_name
             )
             if relationships:
@@ -235,7 +255,7 @@ def get_code_relationships(file, full_qualified_name):
         INHERITS
         REFERENCES
     """
-    res = graph_retriever.get_relevant_entities(file, full_qualified_name)
+    res = get_retriever().get_relevant_entities(file, full_qualified_name)
 
     if not res:
         return res
@@ -288,7 +308,7 @@ def analyze_file_structure(file):
     """
     # if not os.path.exists(file):
     #     return f"No such file or directory of {file}"
-    classes, methods = graph_retriever.read_all_classes_and_methods(file)
+    classes, methods = get_retriever().read_all_classes_and_methods(file)
     res = "Each line below indicates a class, including class_name and absolute_path:\n"
     res += "\n".join(f"{i.name} {i.absolute_path}" for i in classes)
     res += "\nEach line below indicates a method, including method_name, full_qualifie_ name and param list:\n"
@@ -309,7 +329,7 @@ def find_class_constructor(class_name: str):
     :param class_name: The name of the class.
     :return: A string of the construction method content.
     """
-    res = graph_retriever.search_constructor_in_clazz(class_name)
+    res = get_retriever().search_constructor_in_clazz(class_name)
     res_str = ""
     for method in res:
         # Add line numbers to method content
@@ -334,7 +354,7 @@ def find_variable_usage(
     :param variable_name: name of the variable to search
     :return: a string of variable info.
     """
-    res = graph_retriever.search_variable_query(file, variable_name)
+    res = get_retriever().search_variable_query(file, variable_name)
     res_str = ""
     for v in res:
         # Add line numbers to variable content if it spans multiple lines
@@ -363,7 +383,7 @@ def list_class_attributes(class_name: str) -> str:
     """
     if "." in class_name:
         class_name = class_name.split(".")[-1]
-    res = graph_retriever.search_field_variables_of_class(class_name)
+    res = get_retriever().search_field_variables_of_class(class_name)
     res_str = ""
     if len(res) == 0:
         return "No field variable found!"
@@ -376,7 +396,7 @@ def list_class_attributes(class_name: str) -> str:
 @tool
 def show_file_imports(python_file_path):
     """
-    Get all import information of the given Python file.
+    Get import/export dependency information of the given source file.
 
     :param python_file_path: The path to the Python file
     :return: Import lines inside the Python file
@@ -385,7 +405,7 @@ def show_file_imports(python_file_path):
         with open(python_file_path, "r", encoding="utf-8") as file:
             content = file.read()
 
-        import_pattern = r"^\s*(?:import|from)\s+.*?(?:;|\n)"
+        import_pattern = r"^\s*(?:import\s+.*?(?:;|\n)|export\s+.*?\s+from\s+.*?(?:;|\n)|from\s+\S+\s+import\s+.*?(?:;|\n))"
         imports = re.findall(import_pattern, content, re.MULTILINE)
 
         return imports
@@ -405,7 +425,7 @@ def find_files_containing(keyword):
     :param keyword: The keyword in file to search for.
     :return: A list of python files (containing the keyword.) and keyword's full qualified name
     """
-    res = graph_retriever.search_file_by_keyword(keyword)
+    res = get_retriever().search_file_by_keyword(keyword)
     if len(res) == 0:
         return ["No file containing keyword"]
     return res
@@ -419,7 +439,7 @@ def find_all_variables_named(variable_name: str) -> str:
     :param variable_name: name (or part of the fully‐qualified name) of the variable to search for
     :return: a formatted string of all matching variable nodes, or "No variable found."
     """
-    res = graph_retriever.search_variable_by_only_name_query(variable_name)
+    res = get_retriever().search_variable_by_only_name_query(variable_name)
     if not res:
         return "No variable found. It might be a method or a class name."
 
@@ -601,7 +621,7 @@ def read_file_lines(file_path: str, start_line: int, end_line: int) -> str:
 @tool
 def search_code_with_context(keyword: str, search_path: str) -> str:
     """
-    Search for lines containing the keyword in Python files, supporting both directory and file paths.
+    Search for lines containing the keyword in source files, supporting both directory and file paths.
     Returns the content of 3 lines before and after (including the matched line),
     along with the file path and start/end line numbers.
 
@@ -611,9 +631,12 @@ def search_code_with_context(keyword: str, search_path: str) -> str:
     """
     results = []
 
+    def is_searchable_file(file_path: str) -> bool:
+        return Path(file_path).suffix.lower() in SOURCE_EXTENSIONS
+
     def search_in_file(file_path: str):
         """Helper function to search for keyword in a single file"""
-        if not file_path.endswith(".py"):
+        if not is_searchable_file(file_path):
             return
         try:
             with open(file_path, "r", encoding="utf-8", errors="replace") as f:
@@ -651,9 +674,10 @@ def search_code_with_context(keyword: str, search_path: str) -> str:
         search_in_file(search_path)
     elif os.path.isdir(search_path):
         # Directory search - walk through all files
-        for dirpath, _, filenames in os.walk(search_path):
+        for dirpath, dirnames, filenames in os.walk(search_path):
+            dirnames[:] = [d for d in dirnames if d not in EXCLUDED_DIRS]
             for fname in filenames:
-                if not fname.endswith(".py"):
+                if not is_searchable_file(fname):
                     continue
                 file_path = os.path.join(dirpath, fname)
                 if search_in_file(file_path):
@@ -699,7 +723,7 @@ def execute_shell_command_with_validation(
 
     # Validation prompt for the small model
     validation_prompt = f"""You are a security validator for shell commands.
-CRITICAL: NO FILE MODIFICATIONS ARE ALLOWED 
+CRITICAL: NO FILE MODIFICATIONS ARE ALLOWED
 
 Analyze this command for safety and determine if it should be executed:
 
