@@ -25,6 +25,7 @@ from utils.dataset_loader import (
     resolve_repo_path,
 )
 from settings import settings
+from utils.predictions import completed_instance_ids, upsert_prediction
 
 
 def _require_instance_id() -> str:
@@ -93,6 +94,10 @@ def _default_output_jsonl() -> Path:
     return logs_dir / ROUND / f"{repo_name}_generated.jsonl"
 
 
+def _prediction_output_path() -> Path:
+    return Path(settings.OUTPUT_JSONL).expanduser() if settings.OUTPUT_JSONL else _default_output_jsonl()
+
+
 def _append_output_jsonl(diff: str) -> None:
     if not diff.strip():
         return
@@ -113,12 +118,10 @@ def _append_output_jsonl(diff: str) -> None:
             "fix_patch": diff,
         }
 
-    output_jsonl = Path(settings.OUTPUT_JSONL).expanduser() if settings.OUTPUT_JSONL else _default_output_jsonl()
-    output_jsonl.parent.mkdir(parents=True, exist_ok=True)
-    with output_jsonl.open("a", encoding="utf-8") as f:
-        f.write(json.dumps(record, ensure_ascii=False) + "\n")
-    logger.log("info", f"Appended generated patch to {output_jsonl}")
-    print(f"Appended generated patch to {output_jsonl}")
+    output_jsonl = _prediction_output_path()
+    upsert_prediction(output_jsonl, record)
+    logger.log("info", f"Saved generated patch to {output_jsonl}")
+    print(f"Saved generated patch to {output_jsonl}")
 
 
 def _save_current_patch(repo_root: Path) -> str:
@@ -155,6 +158,10 @@ def _save_current_patch(repo_root: Path) -> str:
                 )
             except Exception as e:
                 logger.log("error", f"Failed to read generated patch JSON: {e}")
+
+    if not diff.strip():
+        logger.log("error", "No generated diff; skipping empty patch file.")
+        return ""
 
     patch_dir = logs_dir / ROUND / "patches"
     patch_dir.mkdir(parents=True, exist_ok=True)
@@ -257,6 +264,11 @@ def get_default_tools():
 
 
 def main():
+    output_jsonl = _prediction_output_path()
+    if not settings.RERUN_EXISTING and INSTANCE_ID in completed_instance_ids(output_jsonl):
+        print(f"SKIP Already generated patch for {INSTANCE_ID}: {output_jsonl}")
+        return
+
     from workflow.graph import create_workflow
 
     print("Starting ISEA")
@@ -291,7 +303,7 @@ def main():
 
     except Exception as e:
         print(f"Failed to create workflow: {e}")
-        return
+        raise
 
     # Initialize state
     initial_state = {
@@ -317,6 +329,7 @@ def main():
     }
 
     # Run the workflow
+    workflow_completed = False
     try:
         print("Starting workflow execution...")
         events = graph.stream(initial_state, {"recursion_limit": 150})
@@ -357,8 +370,11 @@ def main():
 
             
 
+        workflow_completed = True
+
     except GraphRecursionError:
-        logger.log("info", "Recursion limit reached. Performing final actions...")
+        logger.log("error", "Recursion limit reached before workflow completion.")
+        raise
         
 
     except Exception as e:
@@ -369,11 +385,17 @@ def main():
         print(f"Full traceback:\n{error_details}")
         logger.log("error", f"Workflow execution failed: {type(e).__name__}: {e}")
         logger.log("error", f"Full traceback:\n{error_details}")
+        raise
 
     finally:
-        diff = _save_current_patch(dir_name)
-        _append_output_jsonl(diff)
-        print("ISEA execution completed")
+        if workflow_completed:
+            diff = _save_current_patch(dir_name)
+            if not diff.strip():
+                raise RuntimeError("Workflow completed without generating a patch")
+            _append_output_jsonl(diff)
+            print("ISEA execution completed")
+        else:
+            logger.log("error", "Execution failed; no prediction was exported.")
 
 
 if __name__ == "__main__":

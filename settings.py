@@ -1,6 +1,6 @@
 from typing import Optional
 from datetime import datetime
-from pydantic import Field
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings
 
 
@@ -11,7 +11,10 @@ class Settings(BaseSettings):
     # openai_api_key: str = Field(default="sk-NdZukOuQQRhydvPW33Dc1e05AbCa4fE394BfD3FfB9Ac09Be", env="OPENAI_API_KEY")
     # openai_base_url: str = Field(default="https://api.holdai.top/v1", env="OPENAI_BASE_URL")
     openai_api_key: str = Field(default="", env="OPENAI_API_KEY")
-    openai_base_url: str = Field(default="https://dashscope.aliyuncs.com/compatible-mode/v1", env="OPENAI_BASE_URL")
+    openai_base_url: str = Field(
+        default="https://dashscope.aliyuncs.com/compatible-mode/v1",
+        validation_alias=AliasChoices("OPENAI_API_BASE_URL", "OPENAI_BASE_URL", "openai_base_url"),
+    )
     openai_model: str = Field(default="deepseek-v3", env="OPENAI_MODEL")
 
     claude_api_key: str = Field(default="", env="CLAUDE_API_KEY")
@@ -34,6 +37,7 @@ class Settings(BaseSettings):
     DATASET_PATH: str = Field(default="", env="DATASET_PATH")
     TEST_CASES_PATH: str = Field(default="", env="TEST_CASES_PATH")
     OUTPUT_JSONL: str = Field(default="", env="OUTPUT_JSONL")
+    RERUN_EXISTING: bool = Field(default=False, env="RERUN_EXISTING")
     DISABLE_KG: str = Field(default="", env="DISABLE_KG")
     PROBLEM_STATEMENT: str = Field(default="Find and fix bugs in the project", env="PROBLEM_STATEMENT")
 

@@ -11,6 +11,7 @@ import sys
 from pathlib import Path
 
 from settings import settings
+from utils.predictions import completed_instance_ids
 from utils.dataset_loader import get_repo_name, load_instances, normalize_instance_id, resolve_repo_path
 
 
@@ -94,6 +95,25 @@ def main():
             suffix = f", ... and {len(missing) - 10} more" if len(missing) > 10 else ""
             print(f"Warning: {len(missing)} test case ids were not found in the dataset/pending list: {preview}{suffix}")
 
+    single_requested = len(instances) == 1
+    completed_by_output = {}
+    pending = []
+    for instance_id in instances:
+        item = dataset_items.get(instance_id)
+        output_path = os.environ.get("OUTPUT_JSONL") or settings.OUTPUT_JSONL
+        if not output_path and item:
+            round_name = os.environ.get("ROUND") or settings.ROUND
+            output_path = Path(__file__).parent / "logs" / round_name / f"{get_repo_name(item)}_generated.jsonl"
+        if output_path and not settings.RERUN_EXISTING:
+            output_path = Path(output_path).expanduser().resolve()
+            if output_path not in completed_by_output:
+                completed_by_output[output_path] = completed_instance_ids(output_path)
+            if instance_id in completed_by_output[output_path]:
+                print(f"SKIP Already generated patch for {instance_id}: {output_path}")
+                continue
+        pending.append(instance_id)
+    print(f"Resume: {len(instances) - len(pending)} completed; {len(pending)} remaining")
+    instances = pending
     print(f"Found {len(instances)} instances to process")
 
     for i, instance_id in enumerate(instances, 1):
@@ -103,7 +123,7 @@ def main():
         repo_path = resolve_repo_path(
             item,
             dataset_path or None,
-            (os.environ.get("REPO_PATH") or settings.REPO_PATH) if len(instances) == 1 else None,
+            (os.environ.get("REPO_PATH") or settings.REPO_PATH) if single_requested else None,
             os.environ.get("TEST_BED") or settings.TEST_BED or None,
             base_package,
         ) if item else None
