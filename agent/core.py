@@ -61,6 +61,46 @@ def extract_code_blocks(content: str) -> list[str]:
     return [block.strip("\n") for block in FENCED_CODE_RE.findall(content)]
 
 
+def _request_code_block(llm, prompt, model_name, fallback=None, max_attempts=3):
+    """Retry malformed model output, retaining a valid patch on exhaustion."""
+    messages = list(prompt)
+    for attempt in range(max_attempts):
+        response = llm.invoke(messages)
+        try:
+            usage = (getattr(response, "response_metadata", None) or {}).get("token_usage", {}) or {}
+            record_api_call(
+                model_name,
+                "\n".join(str(msg.content) for msg in messages),
+                response.content,
+                usage.get("prompt_tokens"),
+                usage.get("completion_tokens"),
+            )
+        except Exception as error:
+            agent_logger.warning(f"Failed to record API call stats: {error}")
+
+        blocks = extract_code_blocks(response.content)
+        if blocks:
+            # An explicitly empty block is valid for deleting a location.
+            return blocks[0]
+        agent_logger.warning(
+            f"No fenced code block in patch response (attempt {attempt + 1}/{max_attempts})"
+        )
+        if attempt + 1 < max_attempts:
+            messages += [
+                AIMessage(content=response.content),
+                HumanMessage(content=(
+                    "Your previous response contained no fenced code block. "
+                    "Return only the complete replacement code for this location "
+                    "inside one triple-backtick code block. Preserve indentation. "
+                    "For a deletion, return an empty fenced code block."
+                )),
+            ]
+    if fallback is not None:
+        agent_logger.warning("Malformed patch responses exhausted retries; retaining valid fallback code")
+        return fallback
+    raise RuntimeError(f"No fenced code block after {max_attempts} attempts; no valid fallback patch")
+
+
 def create_agent(
     llm, tools, prompt: ChatPromptTemplate, base_dir: str, project_name: str
 ):
@@ -87,6 +127,9 @@ eighty_llm = ChatOpenAI(
 
 
 def agent_node(state: AgentState, agent, name, model_type):
+    # Location collection belongs only to Locator, including resumed states.
+    if name != "Locator":
+        state["ready_to_locate"] = False
     # logger.log("info", "\n" + "="*30 + " current state['messages'] " + "="*30)
     # logger.log("info","\n[Summary]\n"+f"{state['summary']} \n")
     # logger.log("info", pformat(state["messages"]))
@@ -141,7 +184,7 @@ def agent_node(state: AgentState, agent, name, model_type):
             )
         ]
     # AI: info enough  Human : []  AI : propose location  Human :[prompt] AI: json {}
-    if state.get("ready_to_locate", False):
+    if name == "Locator" and state.get("ready_to_locate", False):
         state["messages"] += [
             HumanMessage(
                 content=(
@@ -203,6 +246,17 @@ def agent_node(state: AgentState, agent, name, model_type):
 
     state["messages"] = messages
 
+    if name == "Suggester":
+        state["messages"] = state["messages"] + [HumanMessage(content=(
+            "You are now in the Suggester phase. The Locator has already supplied "
+            "the suspicious locations. Earlier instructions to output locations JSON "
+            "belong to the completed Locator phase. Analyze those locations and "
+            "provide repair advice prefixed with PROPOSE SUGGESTION, not another "
+            "locations JSON object. You may use #TOOL_CALL to inspect code if needed. "
+            "If repair advice was already proposed and you are confirming readiness, "
+            "respond with CONTINUE TO FIX when the locations are ready."
+        ))]
+
     # Add detailed error handling for API calls
     try:
         result = agent.invoke(state)
@@ -255,6 +309,7 @@ def agent_node(state: AgentState, agent, name, model_type):
         result = AIMessage(**result.model_dump(exclude={"type", "name"}), name=name)
         res = [result]
 
+        locations_parsed = False
         # location parsed: pass
         if state.get("ready_to_locate", False) and name == "Locator":
             try:
@@ -355,14 +410,16 @@ def agent_node(state: AgentState, agent, name, model_type):
                     state["ready_to_locate"] = True
                     state["update_num"] = 2
             else:
-                # Successfully parsed locations
+                # Successfully parsed locations: do not process readiness markers again.
+                locations_parsed = True
                 state["ready_to_locate"] = False
                 if state.get("next") == "Locator":
                     state["next"] = "Suggester"
 
         ## to be continued
         if (
-            "INFO ENOUGH" in result.content
+            not locations_parsed
+            and "INFO ENOUGH" in result.content
             and "PROPOSE LOCATION" not in result.content
             and name == "Locator"
             and "#TOOL_CALL" not in result.content
@@ -510,10 +567,10 @@ def agent_node(state: AgentState, agent, name, model_type):
                 print(type(pre_patch))
                 print("~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~")
 
-                pre_patch = process_patch(
-                    str(pre_patch), loc["file_path"], loc["start_line"]
-                )
-                processed_raw_patches.append(pre_patch)
+                if pre_patch is not None:
+                    pre_patch = process_patch(
+                        pre_patch, loc["file_path"], loc["start_line"]
+                    )
 
                 # Read the full file to extract imports and context
                 with open(loc["file_path"], "r", encoding="utf-8") as file:
@@ -567,93 +624,16 @@ def agent_node(state: AgentState, agent, name, model_type):
                     )
                 ]
 
-                resp0 = zero_llm.invoke(prompt)
-                # 记录API调用统计
-                try:
-                    # 提取提示内容
-                    prompt_content = ""
-                    if isinstance(prompt, list):
-                        prompt_content = "\n".join(
-                            [
-                                str(msg.content)
-                                for msg in prompt
-                                if hasattr(msg, "content")
-                            ]
-                        )
-                    else:
-                        prompt_content = str(prompt)
-
-                    # 提取响应内容
-                    response_content = str(resp0)
-                    if hasattr(resp0, "content"):
-                        response_content = resp0.content
-
-                    # 尝试获取token信息
-                    prompt_tokens = None
-                    completion_tokens = None
-                    if hasattr(resp0, "response_metadata"):
-                        usage = resp0.response_metadata.get("token_usage", {})
-                        prompt_tokens = usage.get("prompt_tokens")
-                        completion_tokens = usage.get("completion_tokens")
-
-                    record_api_call(
-                        model_type,
-                        prompt_content,
-                        response_content,
-                        prompt_tokens,
-                        completion_tokens,
-                    )
-                except Exception as e:
-                    print(f"Failed to record API call stats: {e}")
-
-                code0 = extract_code_blocks(resp0.content)[0]
+                code0 = _request_code_block(
+                    zero_llm, prompt, model_type, fallback=pre_patch
+                )
                 zero_patches[label] = code0
+                processed_raw_patches.append(pre_patch if pre_patch is not None else code0)
 
-                variants = []
-                for _ in range(8):
-                    resp = eighty_llm.invoke(prompt)
-
-                    try:
-                        prompt_content = ""
-                        if isinstance(prompt, list):
-                            prompt_content = "\n".join(
-                                [
-                                    str(msg.content)
-                                    for msg in prompt
-                                    if hasattr(msg, "content")
-                                ]
-                            )
-                        else:
-                            prompt_content = str(prompt)
-
-                        response_content = str(resp)
-                        if hasattr(resp, "content"):
-                            response_content = resp.content
-
-                        prompt_tokens = None
-                        completion_tokens = None
-                        if hasattr(resp, "response_metadata"):
-                            usage = resp.response_metadata.get("token_usage", {})
-                            prompt_tokens = usage.get("prompt_tokens")
-                            completion_tokens = usage.get("completion_tokens")
-
-                        record_api_call(
-                            model_type,
-                            prompt_content,
-                            response_content,
-                            prompt_tokens,
-                            completion_tokens,
-                        )
-                    except Exception as e:
-                        print(f"Failed to record API call stats: {e}")
-
-                    print("==================")
-                    print(resp.content)
-                    print("==================")
-
-                    variant = extract_code_blocks(resp.content)[0]
-                    variants.append(variant)
-                variant_patches[label] = variants
+                variant_patches[label] = [
+                    _request_code_block(eighty_llm, prompt, model_type, fallback=code0)
+                    for _ in range(8)
+                ]
 
             original_contents = {}
             for loc in state["locations"]:

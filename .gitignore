@@ -2,3 +2,5 @@ logs/
 .ruff_cache
 __pycache__/
 .env
+run_multi_swe_bench.sh
+run_multi_swe_bench_ts.sh
