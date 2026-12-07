@@ -4,17 +4,17 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 SGAGENT_ROOT="${SGAGENT_ROOT:-$SCRIPT_DIR}"
-MULTI_SWE_ROOT="${MULTI_SWE_ROOT:-/root/multi-swe-bench}"
-dataset="${DATASET_PATH:-$MULTI_SWE_ROOT/data/js/sveltejs__svelte_dataset.jsonl}"
-test_bed="${TEST_BED:-/root/MA2R/repo/sveltejs/svelte}"
-default_repo_path="${REPO_PATH:-/root/MA2R/repo/sveltejs/svelte}"
+# MULTI_SWE_ROOT="${MULTI_SWE_ROOT:-/root/zh/multi-swe-bench}"
+dataset="${DATASET_PATH:-/root/zh/PACE/data/repos/sveltejs__svelte_dataset.jsonl}"
+test_bed="${TEST_BED:-/root/zh/PACE/data/repos/sveltejs/svelte}"
+default_repo_path="${REPO_PATH:-/root/zh/PACE/data/repos/sveltejs/svelte}"
 repo_path=""
 model="${OPENAI_MODEL:-gpt-6.1-sol}"
 disable_kg="${DISABLE_KG:-false}"
 instance=""
-test_cases="/root/Ref/SGAgent/dataset/test_cases/test_cases_svelte_6.jsonl"
+test_cases="/root/zh/Ref/SGAgent/dataset/test_cases/test_cases_svelte_2.jsonl"
 round="${ROUND:-}"
-output="${OUTPUT_JSONL:-/root/multi-swe-bench/data/js/patches/sgagent_svelte_6_gpt-6.1-sol_20261117_v1.jsonl}"
+output="${OUTPUT_JSONL:-/root/zh/Ref/SGAgent/patches/sgagent_svelte_2_gpt-6.1-sol_20261117_v1.jsonl}"
 dry_run=false
 rerun_existing="${RERUN_EXISTING:-false}"
 python_bin="${PYTHON_BIN:-}"
@@ -103,7 +103,7 @@ if [[ -z "$round" ]]; then
   round="${dataset_name}_${model_name}_$(date +%Y%m%d_%H%M%S)_$$"
 fi
 [[ "$round" != */* && "$round" != . && "$round" != .. ]] || fail '--round must be a directory name, without slashes'
-output="${output:-$MULTI_SWE_ROOT/data/js/patches/sgagent_${round}.jsonl}"
+output="${output:-/root/zh/Ref/SGAgent/patches/sgagent_${round}.jsonl}"
 output="$(absolute_path "$output")"
 [[ ! -e "$output" || -f "$output" ]] || fail "Output is not a regular file: $output"
 
